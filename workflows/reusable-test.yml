@@ -1,0 +1,38 @@
+name: Reusable Test CI
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '20.x'
+      test-command:
+        description: 'Test command to execute'
+        type: string
+        default: 'npm run test:core -- --coverage'
+      coveralls:
+        description: 'Upload coverage to Coveralls'
+        type: boolean
+        default: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ inputs.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: 'npm'
+
+      - run: npm ci
+      - run: ${{ inputs.test-command }}
+
+      - name: Upload coverage to Coveralls
+        if: ${{ inputs.coveralls }}
+        uses: coverallsapp/github-action@master
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
