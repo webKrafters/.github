@@ -16,9 +16,13 @@ on:
         type: string
         default: 'npm run build'
       npm-tag:
-        description: 'npm dist-tag (e.g. rc, latest)'
+        description: 'Optional explicit npm dist-tag override (leave blank to auto-detect from package.json)'
         type: string
-        default: 'rc'
+        default: ''
+      is-prerelease:
+        description: 'Whether the GitHub Release is marked as a pre-release'
+        type: boolean
+        default: false
     secrets:
       NPM_TOKEN:
         required: true
@@ -41,6 +45,37 @@ jobs:
 
       - run: npm ci
       - run: ${{ inputs.build-command }}
-      - run: npm publish --tag ${{ inputs.npm-tag }} --access public
+
+      - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          EXPLICIT_TAG: ${{ inputs.npm-tag }}
+          IS_PRERELEASE: ${{ inputs.is-prerelease }}
+        run: |
+          TAG=$(node -e '
+            const fs = require("fs");
+            const explicit = (process.env.EXPLICIT_TAG || "").trim();
+            if (explicit) {
+              process.stdout.write(explicit);
+              process.exit(0);
+            }
+
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            // Match semver prerelease identifier, e.g. "1.2.0-rc.1" -> "rc", "1.2.0-beta.0" -> "alpha"
+            const match = pkg.version.match(/^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+)/);
+            if (match) {
+              // Strip numeric suffixes if formatted like "-apha1" -> "alpha"
+              const label = match[1].replace(/[0-9]+$/, "") || "alpha";
+              process.stdout.write(label);
+            } else if (process.env.IS_PRERELEASE === "true") {
+              process.stdout.write("alpha");
+            }
+          ')
+
+          if [ -n "$TAG" ]; then
+            echo "Publishing prerelease with --tag $TAG"
+            npm publish --tag "$TAG" --access public
+          else
+            echo "Publishing standard release (latest)"
+            npm publish --access public
+          fi
