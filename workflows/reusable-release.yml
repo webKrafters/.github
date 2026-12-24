@@ -16,9 +16,13 @@ on:
         type: string
         default: 'npm run build'
       npm-tag:
-        description: 'npm dist-tag (e.g. rc, latest)'
+        description: 'Optional explicit npm dist-tag override'
         type: string
-        default: 'rc'
+        default: ''
+      is-prerelease:
+        description: 'Whether the GitHub Release is marked as a pre-release'
+        type: boolean
+        default: false
       badge-style:
         description: 'Optional Shields.io style query param (e.g. flat-square)'
         type: string
@@ -49,5 +53,6 @@ jobs:
       node-version: ${{ inputs.node-version }}
       build-command: ${{ inputs.build-command }}
       npm-tag: ${{ inputs.npm-tag }}
+      is-prerelease: ${{ inputs.is-prerelease }}
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
