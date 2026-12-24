@@ -33,7 +33,7 @@ permissions:
 jobs:
   # Job 1: Update the README badge on master first
   update-badge:
-    uses: <YOUR_ORG>/.github/.github/workflows/reusable-size-badge.yml@master
+    uses: webkrafters/.github/.github/workflows/reusable-size-badge.yml@master
     with:
       branch: ${{ inputs.branch }}
       node-version: ${{ inputs.node-version }}
