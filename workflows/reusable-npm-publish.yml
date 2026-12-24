@@ -1,0 +1,46 @@
+name: Reusable npm Publish CI
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: 'Target branch to publish from'
+        type: string
+        default: 'master'
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '20.x'
+      build-command:
+        description: 'Build script to run'
+        type: string
+        default: 'npm run build'
+      npm-tag:
+        description: 'npm dist-tag (e.g. rc, latest)'
+        type: string
+        default: 'rc'
+    secrets:
+      NPM_TOKEN:
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          registry-url: 'https://npmjs.org'
+          cache: 'npm'
+
+      - run: npm ci
+      - run: ${{ inputs.build-command }}
+      - run: npm publish --tag ${{ inputs.npm-tag }} --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
