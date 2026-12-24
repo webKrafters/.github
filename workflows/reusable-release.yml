@@ -1,0 +1,53 @@
+name: Reusable Release & Publish CI
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: 'Target branch to update README.md on and publish from'
+        type: string
+        default: 'master'
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '20.x'
+      build-command:
+        description: 'Build script to run'
+        type: string
+        default: 'npm run build'
+      npm-tag:
+        description: 'npm dist-tag (e.g. rc, latest)'
+        type: string
+        default: 'rc'
+      badge-style:
+        description: 'Optional Shields.io style query param (e.g. flat-square)'
+        type: string
+        default: ''
+    secrets:
+      NPM_TOKEN:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  # Job 1: Update the README badge on master first
+  update-badge:
+    uses: <YOUR_ORG>/.github/.github/workflows/reusable-size-badge.yml@master
+    with:
+      branch: ${{ inputs.branch }}
+      node-version: ${{ inputs.node-version }}
+      build-command: ${{ inputs.build-command }}
+      badge-style: ${{ inputs.badge-style }}
+
+  # Job 2: Wait for badge commit, checkout updated master, and publish to npm
+  publish:
+    needs: update-badge
+    uses: webkrafters/.github/.github/workflows/reusable-npm-publish.yml@master
+    with:
+      branch: ${{ inputs.branch }}
+      node-version: ${{ inputs.node-version }}
+      build-command: ${{ inputs.build-command }}
+      npm-tag: ${{ inputs.npm-tag }}
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
