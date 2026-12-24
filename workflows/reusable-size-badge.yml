@@ -6,7 +6,7 @@ on:
       branch:
         description: 'Target branch to update README.md on'
         type: string
-        default: 'main'
+        default: 'master'
       node-version:
         description: 'Node.js version'
         type: string
