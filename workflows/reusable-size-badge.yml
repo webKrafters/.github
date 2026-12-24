@@ -10,7 +10,7 @@ on:
       node-version:
         description: 'Node.js version'
         type: string
-        default: '20'
+        default: '20.x'
       build-command:
         description: 'Build script to run'
         type: string
@@ -27,7 +27,7 @@ jobs:
   update-badge:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout caller repository
+      - name: Checkout target branch
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
