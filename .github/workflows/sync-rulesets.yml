@@ -75,19 +75,32 @@ jobs:
                 }
               ]
             };
-
+          
             const repos = gh([`/orgs/${process.env.ORG}/repos?per_page=100`]);
 
             for (const repo of repos) {
-              if (repo.archived || repo.name === ".github") continue;
+              const skipReasons = [];
+              if (repo.private) skipReasons.push("is private repo");
+              if (repo.archived) skipReasons.push("is archived repo");
+              if (repo.name === ".github") skipReasons.push("is .github repo");
 
-              const existing = gh([`/repos/${process.env.ORG}/${repo.name}/rulesets`]);
-              if (existing.some(r => r.name === rulesetPayload.name)) {
-                console.log(`✓ ${repo.name}: already protected`);
+              if (skipReasons.length > 0) {
+                console.log(`- ${repo.name}: skipped: ${skipReasons.join(" || ")}`);
                 continue;
               }
 
-              gh(["--method", "POST", `/repos/${process.env.ORG}/${repo.name}/rulesets`], rulesetPayload);
-              console.log(`+ ${repo.name}: ruleset applied`);
+              try {
+                const existing = gh([`/repos/${process.env.ORG}/${repo.name}/rulesets`]);
+                if (existing.some(r => r.name === rulesetPayload.name)) {
+                  console.log(`✓ ${repo.name}: already protected`);
+                  continue;
+                }
+
+                gh(["--method", "POST", `/repos/${process.env.ORG}/${repo.name}/rulesets`], rulesetPayload);
+                console.log(`+ ${repo.name}: ruleset applied`);
+              } catch (err) {
+                const detail = (err.stderr || err.message || "unknown error").toString().trim().split("\n")[0];
+                console.log(`- ${repo.name}: skipped: (${detail})`);
+              }
             }
           '
