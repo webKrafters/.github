@@ -7,6 +7,7 @@ jobs:
   sync-rulesets:
     runs-on: ubuntu-latest
     steps:
+    
       - name: Generate Org-Wide App Token
         id: app-token
         uses: actions/create-github-app-token@v2
@@ -14,7 +15,7 @@ jobs:
           app-id: ${{ vars.BADGE_APP_ID }}
           private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
           owner: webkrafters
-
+          
       - name: Backfill and Sync Rulesets
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -22,85 +23,100 @@ jobs:
           ORG: webkrafters
         run: |
           node -e '
-            const { execFileSync } = require("child_process");
+            (async () => {
+              const appId = Number(process.env.APP_ID);
+              if (!appId) throw new Error("Missing or invalid APP_ID variable.");
 
-            function gh(args, inputObj) {
-              const opts = { encoding: "utf8" };
-              if (inputObj) opts.input = JSON.stringify(inputObj);
-              return JSON.parse(execFileSync("gh", ["api", ...args, ...(inputObj ? ["--input", "-"] : [])], opts));
-            }
+              const headers = {
+                Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "Content-Type": "application/json"
+              };
 
-            const appId = Number(process.env.APP_ID);
-            if (!appId) {
-              throw new Error("Missing or invalid APP_ID variable.");
-            }
-
-            const rulesetPayload = {
-              name: "Protect master and main",
-              target: "branch",
-              enforcement: "active",
-              bypass_actors: [
-                {
-                  actor_id: appId,
-                  actor_type: "Integration",
-                  bypass_mode: "always"
+              async function ghFetch(path, options = {}) {
+                const res = await fetch(`https://github.com${path}`, { ...options, headers });
+                const text = await res.text();
+                const data = text ? JSON.parse(text) : null;
+                if (!res.ok) {
+                  throw new Error(`${data?.message || res.statusText} (HTTP ${res.status})`);
                 }
-              ],
-              conditions: {
-                ref_name: {
-                  exclude: [],
-                  include: ["refs/heads/master", "refs/heads/main"]
-                }
-              },
-              rules: [
-                { type: "deletion" },
-                { type: "non_fast_forward" },
-                {
-                  type: "pull_request",
-                  parameters: {
-                    required_approving_review_count: 0,
-                    dismiss_stale_reviews_on_push: false,
-                    require_code_owner_review: false,
-                    require_last_push_approval: false,
-                    required_review_thread_resolution: false
+                return data;
+              }
+
+              const rulesetPayload = {
+                name: "Protect master and main",
+                target: "branch",
+                enforcement: "active",
+                bypass_actors: [
+                  {
+                    actor_id: appId,
+                    actor_type: "Integration",
+                    bypass_mode: "always"
+                  }
+                ],
+                conditions: {
+                  ref_name: {
+                    exclude: [],
+                    include: ["refs/heads/master", "refs/heads/main"]
                   }
                 },
-                {
-                  type: "required_status_checks",
-                  parameters: {
-                    strict_required_status_checks_policy: true,
-                    do_not_enforce_on_create: false,
-                    required_status_checks: [{ context: "test / test" }]
+                rules: [
+                  { type: "deletion" },
+                  { type: "non_fast_forward" },
+                  {
+                    type: "pull_request",
+                    parameters: {
+                      required_approving_review_count: 0,
+                      dismiss_stale_reviews_on_push: false,
+                      require_code_owner_review: false,
+                      require_last_push_approval: false,
+                      required_review_thread_resolution: false
+                    }
+                  },
+                  {
+                    type: "required_status_checks",
+                    parameters: {
+                      strict_required_status_checks_policy: true,
+                      do_not_enforce_on_create: false,
+                      required_status_checks: [{ context: "test / test" }]
+                    }
                   }
-                }
-              ]
-            };
-          
-            const repos = gh([`/orgs/${process.env.ORG}/repos?per_page=100`]);
+                ]
+              };
 
-            for (const repo of repos) {
-              const skipReasons = [];
-              if (repo.private) skipReasons.push("is private repo");
-              if (repo.archived) skipReasons.push("is archived repo");
-              if (repo.name === ".github") skipReasons.push("is .github repo");
+              const repos = await ghFetch(`/orgs/${process.env.ORG}/repos?per_page=100`);
 
-              if (skipReasons.length > 0) {
-                console.log(`- ${repo.name}: skipped: ${skipReasons.join(" || ")}`);
-                continue;
+              const results = await Promise.allSettled(
+                repos.map(async (repo) => {
+                  const skipReasons = [];
+                  if (repo.private) skipReasons.push("is private repo");
+                  if (repo.archived) skipReasons.push("is archived repo");
+                  if (repo.name === ".github") skipReasons.push("is .github repo");
+
+                  if (skipReasons.length > 0) {
+                    return `- ${repo.name}: skipped: ${skipReasons.join(" || ")}`;
+                  }
+
+                  try {
+                    const existing = await ghFetch(`/repos/${process.env.ORG}/${repo.name}/rulesets`);
+                    if (existing.some((r) => r.name === rulesetPayload.name)) {
+                      return `✓ ${repo.name}: already protected`;
+                    }
+
+                    await ghFetch(`/repos/${process.env.ORG}/${repo.name}/rulesets`, {
+                      method: "POST",
+                      body: JSON.stringify(rulesetPayload)
+                    });
+                    return `+ ${repo.name}: ruleset applied`;
+                  } catch (err) {
+                    return `✗ ${repo.name}: skipped: (${err.message})`;
+                  }
+                })
+              );
+
+              for (const r of results) {
+                console.log(r.status === "fulfilled" ? r.value : `✗ unexpected error: ${r.reason}`);
               }
-
-              try {
-                const existing = gh([`/repos/${process.env.ORG}/${repo.name}/rulesets`]);
-                if (existing.some(r => r.name === rulesetPayload.name)) {
-                  console.log(`✓ ${repo.name}: already protected`);
-                  continue;
-                }
-
-                gh(["--method", "POST", `/repos/${process.env.ORG}/${repo.name}/rulesets`], rulesetPayload);
-                console.log(`+ ${repo.name}: ruleset applied`);
-              } catch (err) {
-                const detail = (err.stderr || err.message || "unknown error").toString().trim().split("\n")[0];
-                console.log(`x ${repo.name}: skipped: (${detail})`);
-              }
-            }
+            })();
           '
