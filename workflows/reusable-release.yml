@@ -45,16 +45,49 @@ permissions:
   contents: write
 
 jobs:
-  # Job 1: Gate the entire release on Test CI passing
+  # Job 1: Determine whether this is a tagged prerelease or a full (latest) release
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      is-tagged-release: ${{ steps.detect.outputs.is_tagged }}
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Detect release type from package.json
+        id: detect
+        env:
+          EXPLICIT_TAG: ${{ inputs.npm-tag }}
+          IS_PRERELEASE: ${{ inputs.is-prerelease }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const explicit = (process.env.EXPLICIT_TAG || "").trim();
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const hasSemverPrerelease = /^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+/.test(pkg.version);
+            const isTagged = Boolean(
+              (explicit && explicit !== "latest") ||
+              hasSemverPrerelease ||
+              process.env.IS_PRERELEASE === "true"
+            );
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `is_tagged=${isTagged}\n`);
+            console.log(`Version ${pkg.version} -> is_tagged=${isTagged} (100% coverage required: ${!isTagged})`);
+          '
+
+  # Job 2: Run tests (enforcing 100% coverage when is-tagged-release is false)
   test:
+    needs: prepare
     uses: webkrafters/.github/.github/workflows/reusable-test.yml@master
     with:
       branch: ${{ inputs.branch }}
       node-version: ${{ inputs.node-version }}
       test-command: ${{ inputs.test-command }}
       coveralls: ${{ inputs.coveralls }}
+      require-100-coverage: ${{ needs.prepare.outputs.is-tagged-release == 'false' }}
 
-  # Job 2: Update the README badge on master after tests pass
+  # Job 3: Update the README badge on master after tests & coverage pass
   update-badge:
     needs: test
     uses: webkrafters/.github/.github/workflows/reusable-size-badge.yml@master
@@ -66,7 +99,7 @@ jobs:
     secrets:
       BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
 
-  # Job 3: Checkout updated master and publish to npm
+  # Job 4: Checkout updated master and publish to npm
   publish:
     needs: update-badge
     uses: webkrafters/.github/.github/workflows/reusable-npm-publish.yml@master
