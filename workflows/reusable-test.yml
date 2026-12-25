@@ -3,6 +3,10 @@ name: Reusable Test CI
 on:
   workflow_call:
     inputs:
+      branch:
+        description: 'Optional branch or ref to checkout'
+        type: string
+        default: ''
       node-version:
         description: 'Node.js version'
         type: string
@@ -15,12 +19,18 @@ on:
         description: 'Upload coverage to Coveralls'
         type: boolean
         default: true
+      require-100-coverage:
+        description: 'Fail if line, function, or branch coverage in lcov.info is below 100%'
+        type: boolean
+        default: false
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
 
       - name: Use Node.js ${{ inputs.node-version }}
         uses: actions/setup-node@v4
@@ -30,6 +40,43 @@ jobs:
 
       - run: npm ci
       - run: ${{ inputs.test-command }}
+
+      - name: Enforce 100% test coverage
+        if: ${{ inputs.require-100-coverage }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const lcovPath = "coverage/lcov.info";
+
+            if (!fs.existsSync(lcovPath)) {
+              console.error(`Coverage file not found at ${lcovPath}. Ensure --coverage generates lcov.`);
+              process.exit(1);
+            }
+
+            const lcov = fs.readFileSync(lcovPath, "utf8");
+            const totals = { LF: 0, LH: 0, FNF: 0, FNH: 0, BRF: 0, BRH: 0 };
+
+            for (const line of lcov.split(/\r?\n/)) {
+              const idx = line.indexOf(":");
+              if (idx === -1) continue;
+              const key = line.slice(0, idx);
+              if (key in totals) {
+                totals[key] += Number(line.slice(idx + 1)) || 0;
+              }
+            }
+
+            const pct = (hit, found) => (found === 0 ? 100 : (hit / found) * 100);
+            const lines = pct(totals.LH, totals.LF);
+            const funcs = pct(totals.FNH, totals.FNF);
+            const branches = pct(totals.BRH, totals.BRF);
+
+            console.log(`Coverage -> Lines: ${lines.toFixed(2)}% (${totals.LH}/${totals.LF}), Functions: ${funcs.toFixed(2)}% (${totals.FNH}/${totals.FNF}), Branches: ${branches.toFixed(2)}% (${totals.BRH}/${totals.BRF})`);
+
+            if (totals.LH < totals.LF || totals.FNH < totals.FNF || totals.BRH < totals.BRF) {
+              console.error("Release blocked: 100% coverage across lines, functions, and branches is required for non-tagged releases.");
+              process.exit(1);
+            }
+          '
 
       - name: Upload coverage to Coveralls
         if: ${{ inputs.coveralls }}
