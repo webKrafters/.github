@@ -49,51 +49,69 @@ jobs:
                 return data;
               }
 
-              const rulesetPayload = {
-                name: "Protect master and main",
-                target: "branch",
-                enforcement: "active",
-                bypass_actors: [
-                  {
-                    actor_id: appId,
-                    actor_type: "Integration",
-                    bypass_mode: "always"
-                  }
-                ],
-                conditions: {
-                  ref_name: {
-                    exclude: [],
-                    include: ["refs/heads/master", "refs/heads/main"]
-                  }
-                },
-                rules: [
-                  { type: "deletion" },
-                  { type: "non_fast_forward" },
-                  {
-                    type: "pull_request",
-                    parameters: {
-                      required_approving_review_count: 0,
-                      dismiss_stale_reviews_on_push: false,
-                      require_code_owner_review: false,
-                      require_last_push_approval: false,
-                      required_review_thread_resolution: false
+              async function resolveTestCheckContext(repo) {
+                try {
+                  const branch = encodeURIComponent(repo.default_branch || "master");
+                  const data = await ghFetch(`/repos/${process.env.ORG}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
+                  const runs = data?.check_runs || [];
+                  // Match the reusable test job check run (e.g. "Test CI / test / test") from GitHub Actions (app.id === 15368)
+                  const testRun = runs.find(
+                    (run) => run.app?.id === 15368 && /\/\s*test\s*\/\s*test$/i.test(run.name)
+                  );
+                  return testRun?.name || "Test CI / test / test";
+                } catch {
+                  // Empty repos or repos with no commits yet fall back to the standard org context
+                  return "Test CI / test / test";
+                }
+              }
+
+              function buildRulesetPayload(checkContext) {
+                return {
+                  name: "Protect master and main",
+                  target: "branch",
+                  enforcement: "active",
+                  bypass_actors: [
+                    {
+                      actor_id: appId,
+                      actor_type: "Integration",
+                      bypass_mode: "always"
+                    }
+                  ],
+                  conditions: {
+                    ref_name: {
+                      exclude: [],
+                      include: ["refs/heads/master", "refs/heads/main"]
                     }
                   },
-                  {
-                    type: "required_status_checks",
-                    parameters: {
-                      strict_required_status_checks_policy: true,
-                      do_not_enforce_on_create: false,
-                      required_status_checks: [
-                        {
-                          context: "Test CI / test / test",
-                          integration_id: 15368
-                        }
-                      ]
+                  rules: [
+                    { type: "deletion" },
+                    { type: "non_fast_forward" },
+                    {
+                      type: "pull_request",
+                      parameters: {
+                        required_approving_review_count: 0,
+                        dismiss_stale_reviews_on_push: false,
+                        require_code_owner_review: false,
+                        require_last_push_approval: false,
+                        required_review_thread_resolution: false
+                      }
+                    },
+                    {
+                      type: "required_status_checks",
+                      parameters: {
+                        strict_required_status_checks_policy: true,
+                        do_not_enforce_on_create: false,
+                        required_status_checks: [
+                          {
+                            context: checkContext,
+                            integration_id: 15368
+                          }
+                        ]
+                      }
                     }
-                  }
-                ]
-              };
+                  ]
+                };
+              }
 
               const repos = await ghFetch(`/orgs/${process.env.ORG}/repos?per_page=100`);
 
@@ -109,6 +127,8 @@ jobs:
                   }
 
                   try {
+                    const checkContext = await resolveTestCheckContext(repo);
+                    const rulesetPayload = buildRulesetPayload(checkContext);
                     const existing = await ghFetch(`/repos/${process.env.ORG}/${repo.name}/rulesets`);
                     const match = existing.find((r) => r.name === rulesetPayload.name);
 
@@ -117,14 +137,14 @@ jobs:
                         method: "PUT",
                         body: JSON.stringify(rulesetPayload)
                       });
-                      return `✓ ${repo.name}: ruleset updated`;
+                      return `✓ ${repo.name}: ruleset updated (${checkContext})`;
                     }
 
                     await ghFetch(`/repos/${process.env.ORG}/${repo.name}/rulesets`, {
                       method: "POST",
                       body: JSON.stringify(rulesetPayload)
                     });
-                    return `+ ${repo.name}: ruleset applied`;
+                    return `+ ${repo.name}: ruleset applied (${checkContext})`;
                   } catch (err) {
                     return `✗ ${repo.name}: skipped: (${err.message})`;
                   }
