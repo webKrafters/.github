@@ -1,0 +1,101 @@
+name: Sync Branch Rulesets Across Org
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Automatically catches any newly created repos every hour
+    - cron: '0 * * * *'
+  repository_dispatch:
+    # Optional: allows instant trigger from an Organization Webhook
+    types: [repo-created]
+
+jobs:
+  sync-rulesets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Org-Wide App Token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BADGE_APP_ID }}
+          private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+          owner: webkrafters
+
+      - name: Backfill and Sync Rulesets
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ORG: webkrafters
+        run: |
+          node -e '
+            const { execFileSync } = require("child_process");
+
+            function gh(args, inputObj) {
+              const opts = { encoding: "utf8" };
+              if (inputObj) opts.input = JSON.stringify(inputObj);
+              return JSON.parse(execFileSync("gh", ["api", ...args, ...(inputObj ? ["--input", "-"] : [])], opts));
+            }
+
+            // 1. Get the GitHub App ID dynamically so bypass_actors never needs hardcoding
+            const app = gh(["/app"]);
+            const appId = app.id;
+
+            // 2. Define the ruleset payload (matches your imported JSON + App bypass)
+            const rulesetPayload = {
+              name: "Protect master and main",
+              target: "branch",
+              enforcement: "active",
+              bypass_actors: [
+                {
+                  actor_id: appId,
+                  actor_type: "Integration",
+                  bypass_mode: "always"
+                }
+              ],
+              conditions: {
+                ref_name: {
+                  exclude: [],
+                  include: ["refs/heads/master", "refs/heads/main"]
+                }
+              },
+              rules: [
+                { type: "deletion" },
+                { type: "non_fast_forward" },
+                {
+                  type: "pull_request",
+                  parameters: {
+                    required_approving_review_count: 0,
+                    dismiss_stale_reviews_on_push: false,
+                    require_code_owner_review: false,
+                    require_last_push_approval: false,
+                    required_review_thread_resolution: false
+                  }
+                },
+                {
+                  type: "required_status_checks",
+                  parameters: {
+                    strict_required_status_checks_policy: true,
+                    do_not_enforce_on_create: false,
+                    required_status_checks: [{ context: "test / test" }]
+                  }
+                }
+              ]
+            };
+
+            // 3. List all non-archived repos in the organization
+            const repos = gh([`/orgs/${process.env.ORG}/repos?per_page=100`]);
+
+            for (const repo of repos) {
+              if (repo.archived || repo.name === ".github") continue;
+
+              const existing = gh([`/repos/${process.env.ORG}/${repo.name}/rulesets`]);
+              const alreadyProtected = existing.some(r => r.name === rulesetPayload.name);
+
+              if (alreadyProtected) {
+                console.log(`✓ ${repo.name}: already has "${rulesetPayload.name}"`);
+                continue;
+              }
+
+              gh(["--method", "POST", `/repos/${process.env.ORG}/${repo.name}/rulesets`], rulesetPayload);
+              console.log(`+ ${repo.name}: created "${rulesetPayload.name}" with App bypass`);
+            }
+          '
