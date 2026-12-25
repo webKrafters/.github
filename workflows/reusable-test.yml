@@ -4,9 +4,13 @@ on:
   workflow_call:
     inputs:
       branch:
-        description: 'Optional branch or ref to checkout'
+        description: 'Optional branch or ref to checkout for tests'
         type: string
         default: ''
+      target-branch:
+        description: 'Default branch to bootstrap missing caller workflows onto'
+        type: string
+        default: 'master'
       node-version:
         description: 'Node.js version'
         type: string
@@ -23,9 +27,95 @@ on:
         description: 'Fail if line, function, or branch coverage in lcov.info is below 100%'
         type: boolean
         default: false
+      bootstrap-workflows:
+        description: 'Ensure npm-publish.yml and size-badge.yml exist on target-branch'
+        type: boolean
+        default: true
+    secrets:
+      BADGE_APP_PRIVATE_KEY:
+        required: false
 
 jobs:
+  # Job 1: Check master for missing caller workflows and add them before continuing
+  bootstrap:
+    if: ${{ inputs.bootstrap-workflows && secrets.BADGE_APP_PRIVATE_KEY != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BADGE_APP_ID }}
+          private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target-branch }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Ensure caller workflows exist on master
+        run: |
+          mkdir -p .github/workflows
+          CHANGED=0
+
+          if [ ! -f .github/workflows/npm-publish.yml ]; then
+            cat << 'EOF' > .github/workflows/npm-publish.yml
+          name: NPM Publish CI
+
+          on:
+            workflow_dispatch:
+            release:
+              types: [ created ]
+
+          permissions:
+            contents: write
+
+          jobs:
+            release:
+              uses: webkrafters/.github/.github/workflows/reusable-release.yml@master
+              with:
+                is-prerelease: ${{ github.event.release.prerelease == true }}
+              secrets:
+                NPM_TOKEN: ${{ secrets.NPM_GITHUB_RELEASE_CLI_0 }}
+                BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+          EOF
+            CHANGED=1
+          fi
+
+          if [ ! -f .github/workflows/size-badge.yml ]; then
+            cat << 'EOF' > .github/workflows/size-badge.yml
+          name: Bundle Size Badge
+
+          on:
+            workflow_dispatch:
+
+          permissions:
+            contents: write
+
+          jobs:
+            update-size-badge:
+              uses: webkrafters/.github/.github/workflows/reusable-size-badge.yml@master
+              secrets:
+                BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+          EOF
+            CHANGED=1
+          fi
+
+          if [ "$CHANGED" -eq 1 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@github.com"
+            git add .github/workflows/npm-publish.yml .github/workflows/size-badge.yml
+            git commit -m "ci: bootstrap missing org caller workflows [skip ci]"
+            git push
+          else
+            echo "All caller workflows already exist on ${{ inputs.target-branch }}."
+          fi
+
+  # Job 2: Continue with Test CI
   test:
+    needs: bootstrap
+    if: ${{ !cancelled() && (needs.bootstrap.result == 'success' || needs.bootstrap.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +131,7 @@ jobs:
       - run: npm ci
       - run: ${{ inputs.test-command }}
 
-      - name: Enforce 100% test coverage
+      - name: Enfoe 100% test coverage
         if: ${{ inputs.require-100-coverage }}
         run: |
           node -e '
@@ -49,7 +139,7 @@ jobs:
             const lcovPath = "coverage/lcov.info";
 
             if (!fs.existsSync(lcovPath)) {
-              console.error(`Coverage file not found at ${lcovPath}. Ensure --coverage generates lcov.`);
+              console.error(`Coverage file not found at ${lcovPath}.`);
               process.exit(1);
             }
 
@@ -65,15 +155,8 @@ jobs:
               }
             }
 
-            const pct = (hit, found) => (found === 0 ? 100 : (hit / found) * 100);
-            const lines = pct(totals.LH, totals.LF);
-            const funcs = pct(totals.FNH, totals.FNF);
-            const branches = pct(totals.BRH, totals.BRF);
-
-            console.log(`Coverage -> Lines: ${lines.toFixed(2)}% (${totals.LH}/${totals.LF}), Functions: ${funcs.toFixed(2)}% (${totals.FNH}/${totals.FNF}), Branches: ${branches.toFixed(2)}% (${totals.BRH}/${totals.BRF})`);
-
             if (totals.LH < totals.LF || totals.FNH < totals.FNF || totals.BRH < totals.BRF) {
-              console.error("Release blocked: 100% coverage across lines, functions, and branches is required for non-tagged releases.");
+              console.error("Release blocked: 100% coverage across lines, functions, and branches is required.");
               process.exit(1);
             }
           '
