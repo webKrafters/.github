@@ -100,7 +100,7 @@ jobs:
                 console.log(`+ ${repo.name}: ruleset applied`);
               } catch (err) {
                 const detail = (err.stderr || err.message || "unknown error").toString().trim().split("\n")[0];
-                console.log(`- ${repo.name}: skipped: (${detail})`);
+                console.log(`x ${repo.name}: skipped: (${detail})`);
               }
             }
           '
