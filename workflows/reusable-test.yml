@@ -131,7 +131,7 @@ jobs:
       - run: npm ci
       - run: ${{ inputs.test-command }}
 
-      - name: Enfoe 100% test coverage
+      - name: Enforce 100% test coverage
         if: ${{ inputs.require-100-coverage }}
         run: |
           node -e '
