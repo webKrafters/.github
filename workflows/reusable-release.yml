@@ -4,13 +4,21 @@ on:
   workflow_call:
     inputs:
       branch:
-        description: 'Target branch to update README.md on and publish from'
+        description: 'Target branch to test, update README.md on, and publish from'
         type: string
         default: 'master'
       node-version:
         description: 'Node.js version'
         type: string
         default: '20.x'
+      test-command:
+        description: 'Test command to execute'
+        type: string
+        default: 'npm run test:core -- --coverage'
+      coveralls:
+        description: 'Upload coverage to Coveralls during release'
+        type: boolean
+        default: false
       build-command:
         description: 'Build script to run'
         type: string
@@ -30,21 +38,35 @@ on:
     secrets:
       NPM_TOKEN:
         required: true
+      BADGE_APP_PRIVATE_KEY:
+        required: true
 
 permissions:
   contents: write
 
 jobs:
-  # Job 1: Update the README badge on master first
+  # Job 1: Gate the entire release on Test CI passing
+  test:
+    uses: webkrafters/.github/.github/workflows/reusable-test.yml@master
+    with:
+      branch: ${{ inputs.branch }}
+      node-version: ${{ inputs.node-version }}
+      test-command: ${{ inputs.test-command }}
+      coveralls: ${{ inputs.coveralls }}
+
+  # Job 2: Update the README badge on master after tests pass
   update-badge:
+    needs: test
     uses: webkrafters/.github/.github/workflows/reusable-size-badge.yml@master
     with:
       branch: ${{ inputs.branch }}
       node-version: ${{ inputs.node-version }}
       build-command: ${{ inputs.build-command }}
       badge-style: ${{ inputs.badge-style }}
+    secrets:
+      BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
 
-  # Job 2: Wait for badge commit, checkout updated master, and publish to npm
+  # Job 3: Checkout updated master and publish to npm
   publish:
     needs: update-badge
     uses: webkrafters/.github/.github/workflows/reusable-npm-publish.yml@master
