@@ -76,7 +76,7 @@ jobs:
             console.log(`Version ${pkg.version} -> is_tagged=${isTagged} (100% coverage required: ${!isTagged})`);
           '
 
-  # Job 2: Run tests (enforcing 100% coverage when is-tagged-release is false)
+  # Job 2: Run tests (enforcing 100% coverage for full releases, skipping bootstrap)
   test:
     needs: prepare
     uses: webkrafters/.github/.github/workflows/reusable-test.yml@master
@@ -86,6 +86,7 @@ jobs:
       test-command: ${{ inputs.test-command }}
       coveralls: ${{ inputs.coveralls }}
       require-100-coverage: ${{ needs.prepare.outputs.is-tagged-release == 'false' }}
+      bootstrap-workflows: false
 
   # Job 3: Update the README badge on master after tests & coverage pass
   update-badge:
