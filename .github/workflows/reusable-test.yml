@@ -36,25 +36,30 @@ on:
         required: false
 
 jobs:
-  # Job 1: Check master for missing caller workflows and add them before continuing
+    # Job 1: Check master for missing caller workflows on merge and add them before continuing
   bootstrap:
-    if: ${{ inputs.bootstrap-workflows && secrets.BADGE_APP_PRIVATE_KEY != '' }}
+    if: ${{ inputs.bootstrap-workflows && github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.BADGE_APP_ID != '' }}
     runs-on: ubuntu-latest
+    env:
+      HAS_APP_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Generate App token
         id: app-token
+        if: ${{ env.HAS_APP_KEY == 'true' }}
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.BADGE_APP_ID }}
           private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
 
       - name: Checkout target branch
+        if: ${{ env.HAS_APP_KEY == 'true' }}
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target-branch }}
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Ensure caller workflows exist on master
+        if: ${{ env.HAS_APP_KEY == 'true' }}
         run: |
           mkdir -p .github/workflows
           CHANGED=0
