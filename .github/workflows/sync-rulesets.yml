@@ -18,6 +18,7 @@ jobs:
       - name: Backfill and Sync Rulesets
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_ID: ${{ vars.BADGE_APP_ID }}
           ORG: webkrafters
         run: |
           node -e '
@@ -29,14 +30,18 @@ jobs:
               return JSON.parse(execFileSync("gh", ["api", ...args, ...(inputObj ? ["--input", "-"] : [])], opts));
             }
 
-            const app = gh(["/app"]);
+            const appId = Number(process.env.APP_ID);
+            if (!appId) {
+              throw new Error("Missing or invalid APP_ID variable.");
+            }
+
             const rulesetPayload = {
               name: "Protect master and main",
               target: "branch",
               enforcement: "active",
               bypass_actors: [
                 {
-                  actor_id: app.id,
+                  actor_id: appId,
                   actor_type: "Integration",
                   bypass_mode: "always"
                 }
