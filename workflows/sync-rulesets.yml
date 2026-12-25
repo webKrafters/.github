@@ -2,12 +2,6 @@ name: Sync Branch Rulesets Across Org
 
 on:
   workflow_dispatch:
-  schedule:
-    # Automatically catches any newly created repos every hour
-    - cron: '0 * * * *'
-  repository_dispatch:
-    # Optional: allows instant trigger from an Organization Webhook
-    types: [repo-created]
 
 jobs:
   sync-rulesets:
@@ -35,18 +29,14 @@ jobs:
               return JSON.parse(execFileSync("gh", ["api", ...args, ...(inputObj ? ["--input", "-"] : [])], opts));
             }
 
-            // 1. Get the GitHub App ID dynamically so bypass_actors never needs hardcoding
             const app = gh(["/app"]);
-            const appId = app.id;
-
-            // 2. Define the ruleset payload (matches your imported JSON + App bypass)
             const rulesetPayload = {
               name: "Protect master and main",
               target: "branch",
               enforcement: "active",
               bypass_actors: [
                 {
-                  actor_id: appId,
+                  actor_id: app.id,
                   actor_type: "Integration",
                   bypass_mode: "always"
                 }
@@ -81,21 +71,18 @@ jobs:
               ]
             };
 
-            // 3. List all non-archived repos in the organization
             const repos = gh([`/orgs/${process.env.ORG}/repos?per_page=100`]);
 
             for (const repo of repos) {
               if (repo.archived || repo.name === ".github") continue;
 
               const existing = gh([`/repos/${process.env.ORG}/${repo.name}/rulesets`]);
-              const alreadyProtected = existing.some(r => r.name === rulesetPayload.name);
-
-              if (alreadyProtected) {
-                console.log(`✓ ${repo.name}: already has "${rulesetPayload.name}"`);
+              if (existing.some(r => r.name === rulesetPayload.name)) {
+                console.log(`✓ ${repo.name}: already protected`);
                 continue;
               }
 
               gh(["--method", "POST", `/repos/${process.env.ORG}/${repo.name}/rulesets`], rulesetPayload);
-              console.log(`+ ${repo.name}: created "${rulesetPayload.name}" with App bypass`);
+              console.log(`+ ${repo.name}: ruleset applied`);
             }
           '
