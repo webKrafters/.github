@@ -19,6 +19,9 @@ on:
         description: 'Optional Shields.io style query param (e.g. flat-square)'
         type: string
         default: ''
+    secrets:
+      BADGE_APP_PRIVATE_KEY:
+        required: true
 
 permissions:
   contents: write
@@ -27,10 +30,18 @@ jobs:
   update-badge:
     runs-on: ubuntu-latest
     steps:
+      - name: Generate App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BADGE_APP_ID }}
+          private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+
       - name: Checkout target branch
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.branch }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
