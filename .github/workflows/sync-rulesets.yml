@@ -54,10 +54,8 @@ jobs:
                   const branch = encodeURIComponent(repo.default_branch || "master");
                   const data = await ghFetch(`/repos/${process.env.ORG}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
                   const runs = data?.check_runs || [];
-                  // Match the reusable test job check run (e.g. "Test CI / test / test") from GitHub Actions (app.id === 15368)
-                  const testRun = runs.find(
-                    (run) => run.app?.id === 15368 && /\/\s*test\s*\/\s*test$/i.test(run.name)
-                  );
+                  // Match the reusable test job check run
+                  const testRun = runs.find((run) => /\/\s*test\s*\/\s*test$/i.test(run.name));
                   return testRun?.name || "Test CI / test / test";
                 } catch {
                   // Empty repos or repos with no commits yet fall back to the standard org context
@@ -101,12 +99,9 @@ jobs:
                       parameters: {
                         strict_required_status_checks_policy: true,
                         do_not_enforce_on_create: false,
-                        required_status_checks: [
-                          {
-                            context: checkContext,
-                            integration_id: 15368
-                          }
-                        ]
+                        required_status_checks: [{
+                          context: checkContext
+                        }]
                       }
                     }
                   ]
