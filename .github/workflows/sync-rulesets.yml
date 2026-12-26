@@ -49,10 +49,24 @@ jobs:
                 return data;
               }
 
+              # async function resolveTestCheckContext(repo) {
+              #   try {
+              #     const branch = encodeURIComponent(repo.default_branch || "master");
+              #     const data = await ghFetch(
+              #       `/repos/${process.env.ORG}/${repo.name}/commits/${branch}/check-runs?per_page=100`
+              #     );
+              #     const runs = data?.check_runs || [];
+              #     const gateRun = runs.find((run) => /(?:^|\/\s*)gate$/i.test(run.name));
+              #     return gateRun?.name || "gate";
+              #   } catch {
+              #     return "gate";
+              #   }
+              # }
+
               async function resolveTestCheckContext(repo) {
                 try {
                   const branch = encodeURIComponent(repo.default_branch || "master");
-                  const data = await ghFetch(`/repos/${org}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
+                  const data = await ghFetch(`/repos/${process.env.ORG}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
                   const runs = data?.check_runs || [];
                   const gateRun = runs.find((run) => /\/\s*gate$/i.test(run.name));
                   return gateRun?.name || "Test CI / gate";
