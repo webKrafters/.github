@@ -76,8 +76,8 @@ jobs:
 
           if [ -n "$TAG" ]; then
             echo "Publishing prerelease with --tag $TAG"
-            npm publish --tag "$TAG" --access public
+            npm publish --tag "$TAG" --access public --loglevel verbose
           else
             echo "Publishing standard release (latest)"
-            npm publish --access public
+            npm publish --access public --loglevel verbose
           fi
