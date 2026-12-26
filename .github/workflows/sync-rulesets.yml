@@ -52,14 +52,14 @@ jobs:
               async function resolveTestCheckContext(repo) {
                 try {
                   const branch = encodeURIComponent(repo.default_branch || "master");
-                  const data = await ghFetch(`/repos/${process.env.ORG}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
+                  const data = await ghFetch(`/repos/${org}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
                   const runs = data?.check_runs || [];
-                  // Match the reusable test job check run
-                  const testRun = runs.find((run) => /\/\s*test\s*\/\s*test$/i.test(run.name));
-                  return testRun?.name || "Test CI / test / test";
+                  const gateRun = runs.find(
+                    (run) => run.app?.id === 15368 && /\/\s*gate$/i.test(run.name)
+                  );
+                  return gateRun?.name || "Test CI / gate";
                 } catch {
-                  // Empty repos or repos with no commits yet fall back to the standard org context
-                  return "Test CI / test / test";
+                  return "Test CI / gate";
                 }
               }
 
@@ -100,7 +100,8 @@ jobs:
                         strict_required_status_checks_policy: true,
                         do_not_enforce_on_create: false,
                         required_status_checks: [{
-                          context: checkContext
+                          context: checkContext,                  
+                          integration_id: 15368
                         }]
                       }
                     }
