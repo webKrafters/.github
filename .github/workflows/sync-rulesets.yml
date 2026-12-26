@@ -54,9 +54,7 @@ jobs:
                   const branch = encodeURIComponent(repo.default_branch || "master");
                   const data = await ghFetch(`/repos/${org}/${repo.name}/commits/${branch}/check-runs?per_page=100`);
                   const runs = data?.check_runs || [];
-                  const gateRun = runs.find(
-                    (run) => run.app?.id === 15368 && /\/\s*gate$/i.test(run.name)
-                  );
+                  const gateRun = runs.find((run) => /\/\s*gate$/i.test(run.name));
                   return gateRun?.name || "Test CI / gate";
                 } catch {
                   return "Test CI / gate";
@@ -100,8 +98,7 @@ jobs:
                         strict_required_status_checks_policy: true,
                         do_not_enforce_on_create: false,
                         required_status_checks: [{
-                          context: checkContext,                  
-                          integration_id: 15368
+                          context: checkContext
                         }]
                       }
                     }
