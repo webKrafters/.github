@@ -47,6 +47,10 @@ jobs:
       - run: ${{ inputs.build-command }}
       - name: Upgrade npm for OIDC Trusted Publishing
         run: npm install -g npm@latest
+      - name: Verify OIDC environment
+        run: |
+          npm --version
+          echo "OIDC URL present: $([ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ] && echo yes || echo NO)"
       - name: Publish to npm via OIDC Trusted Publishing
         env:
           EXPLICIT_TAG: ${{ inputs.npm-tag }}
