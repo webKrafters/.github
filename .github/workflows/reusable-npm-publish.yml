@@ -1,4 +1,4 @@
-name: Reusable npm Publish CI
+name: Reusable NPM Publish CI
 
 on:
   workflow_call:
