@@ -45,7 +45,8 @@ jobs:
 
       - run: npm ci
       - run: ${{ inputs.build-command }}
-
+      - name: Upgrade npm for OIDC Trusted Publishing
+        run: npm install -g npm@latest
       - name: Publish to npm via OIDC Trusted Publishing
         env:
           EXPLICIT_TAG: ${{ inputs.npm-tag }}
