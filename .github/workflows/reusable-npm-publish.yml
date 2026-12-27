@@ -1,4 +1,4 @@
-name: Reusable npm Publish CI
+name: Reusable NPM Publish CI
 
 on:
   workflow_call:
@@ -8,7 +8,7 @@ on:
         type: string
         default: 'master'
       node-version:
-        description: 'Node.js version (Node 24 includes npm 11+ for OIDC Trusted Publishing)'
+        description: 'Node.js version (Node 24 includes npm 11.5.1+ for OIDC Trusted Publishing)'
         type: string
         default: '24'
       build-command:
@@ -41,17 +41,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
-          registry-url: 'https://npmjs.org'
           cache: 'npm'
-
-      - name: Remove empty _authToken placeholder so OIDC is used
-        run: |
-          if [ -f ~/.npmrc ]; then
-            sed -i '/_authToken/d' ~/.npmrc
-          fi
-
-      - name: Upgrade npm CLI for OIDC Trusted Publishing
-        run: npm install -g npm@latest
 
       - run: npm ci
       - run: ${{ inputs.build-command }}
