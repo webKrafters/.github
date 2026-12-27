@@ -3,14 +3,18 @@ name: Reusable Pre-Release CI
 on:
   workflow_call:
     inputs:
+      files:
+        description: 'Optional comma- or newline-separated list of target files for badge resolution'
+        type: string
+        default: ''
       branch:
-        description: 'Target branch to test, update README.md on, and publish from'
+        description: 'Target branch to test, update README badges on, and prepare for publish'
         type: string
         default: 'master'
       node-version:
         description: 'Node.js version'
         type: string
-        default: '22.x'
+        default: '20.x'
       test-command:
         description: 'Test command to execute'
         type: string
@@ -31,17 +35,12 @@ on:
         description: 'Whether the GitHub Release is marked as a pre-release'
         type: boolean
         default: false
-      badge-style:
-        description: 'Optional Shields.io style query param (e.g. flat-square)'
-        type: string
-        default: ''
     secrets:
       BADGE_APP_PRIVATE_KEY:
         required: true
 
 permissions:
   contents: write
-  id-token: write
 
 jobs:
   # Job 1: Determine whether this is a tagged prerelease or a full (latest) release
@@ -87,25 +86,14 @@ jobs:
       require-100-coverage: ${{ needs.prepare.outputs.is-tagged-release == 'false' }}
       bootstrap-workflows: false
 
-  # Job 3: Update the README badge on master after tests & coverage pass
+  # Job 3: Discover {wk-badge-<key>} placeholders and update README badges on master
   update-badge:
     needs: test
-    uses: webkrafters/.github/.github/workflows/reusable-size-badge.yml@master
+    uses: webkrafters/.github/.github/workflows/reusable-badge.yml@master
     with:
+      files: ${{ inputs.files }}
       branch: ${{ inputs.branch }}
       node-version: ${{ inputs.node-version }}
       build-command: ${{ inputs.build-command }}
-      badge-style: ${{ inputs.badge-style }}
     secrets:
       BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
-
-  # Job 4: Checkout updated master and publish to npm via OIDC
-  publish:
-    needs: update-badge
-    uses: webkrafters/.github/.github/workflows/reusable-npm-publish.yml@master
-    with:
-      branch: ${{ inputs.branch }}
-      node-version: ${{ inputs.node-version }}
-      build-command: ${{ inputs.build-command }}
-      npm-tag: ${{ inputs.npm-tag }}
-      is-prerelease: ${{ inputs.is-prerelease }}
