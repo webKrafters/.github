@@ -1,0 +1,262 @@
+name: Reusable README Badge
+
+on:
+  workflow_call:
+    inputs:
+      files:
+        description: 'Optional comma- or newline-separated list of target files (defaults to case-insensitive readme.(md|txt))'
+        type: string
+        default: ''
+      branch:
+        description: 'Target branch to update files on'
+        type: string
+        default: 'master'
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '20.x'
+      build-command:
+        description: 'Build script to run'
+        type: string
+        default: 'npm run build'
+    secrets:
+      BADGE_APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  update-badge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BADGE_APP_ID }}
+          private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Discover wk-badge placeholders and cache file contents
+        id: discover
+        env:
+          TARGET_FILES: ${{ inputs.files }}
+        run: |
+          node -e '
+            (async () => {
+              const fs = require("fs/promises");
+              const path = require("path");
+
+              const rawFiles = (process.env.TARGET_FILES || "")
+                .split(/[\r\n,]+/)
+                .map((f) => f.trim())
+                .filter(Boolean);
+
+              let targetFiles = [];
+              if (rawFiles.length > 0) {
+                await Promise.all(
+                  rawFiles.map(async (file) => {
+                    try {
+                      await fs.access(file);
+                    } catch {
+                      throw new Error(`Target file not found: ${file}`);
+                    }
+                  })
+                );
+                targetFiles = rawFiles;
+              } else {
+                const entries = await fs.readdir(".", { withFileTypes: true });
+                targetFiles = entries
+                  .filter((entry) => entry.isFile() && /^readme\.(md|txt)$/i.test(entry.name))
+                  .map((entry) => entry.name);
+              }
+
+              const imgTagRegex = /<img\b[^>]*>/gi;
+              const dataSrcAttrRegex = /\bdata-src=(["\x27])([^"\x27]*)\1/i;
+              const placeholderRegex = /\{wk-badge-([a-z0-9-]+)\}/gi;
+
+              const discoveredKeys = new Set();
+              const fileEntries = [];
+
+              await Promise.all(
+                targetFiles.map(async (file) => {
+                  const content = await fs.readFile(file, "utf8");
+                  let fileHasPlaceholder = false;
+
+                  for (const imgMatch of content.matchAll(imgTagRegex)) {
+                    const dataSrcMatch = imgMatch[0].match(dataSrcAttrRegex);
+                    if (!dataSrcMatch) continue;
+                    for (const tokenMatch of dataSrcMatch[2].matchAll(placeholderRegex)) {
+                      discoveredKeys.add(tokenMatch[1].toLowerCase());
+                      fileHasPlaceholder = true;
+                    }
+                  }
+
+                  if (fileHasPlaceholder) {
+                    fileEntries.push([file, content]);
+                  }
+                })
+              );
+
+              const hasBadges = discoveredKeys.size > 0;
+              await fs.appendFile(process.env.GITHUB_OUTPUT, `has_badges=${hasBadges}\n`);
+
+              if (!hasBadges) {
+                console.log("No {wk-badge-<key>} placeholders found. Skipping build and exiting cleanly.");
+                return;
+              }
+
+              const statePath = path.join(process.env.RUNNER_TEMP, "wk-badge-state.json");
+              await fs.writeFile(
+                statePath,
+                JSON.stringify({
+                  discoveredKeys: [...discoveredKeys],
+                  fileEntries,
+                }),
+                "utf8"
+              );
+
+              console.log(`Discovered badge keys: ${[...discoveredKeys].join(", ")} across ${fileEntries.length} file(s)`);
+            })();
+          '
+
+      - name: Setup Node.js
+        if: ${{ steps.discover.outputs.has_badges == 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: 'npm'
+
+      - name: Install dependencies and build
+        if: ${{ steps.discover.outputs.has_badges == 'true' }}
+        run: |
+          npm ci
+          ${{ inputs.build-command }}
+
+      - name: Compute badge datapoints concurrently and resolve cached files
+        if: ${{ steps.discover.outputs.has_badges == 'true' }}
+        run: |
+          node -e '
+            (async () => {
+              const fs = require("fs/promises");
+              const path = require("path");
+              const zlib = require("zlib");
+              const { promisify } = require("util");
+              const { execFile } = require("child_process");
+
+              const execFileAsync = promisify(execFile);
+              const gzipAsync = promisify(zlib.gzip);
+
+              // 1. Hydrate discoveredKeys, fileContents Map, and package.json concurrently
+              const statePath = path.join(process.env.RUNNER_TEMP, "wk-badge-state.json");
+              const [stateRaw, pkgRaw] = await Promise.all([
+                fs.readFile(statePath, "utf8"),
+                fs.readFile("package.json", "utf8"),
+              ]);
+
+              const { discoveredKeys, fileEntries } = JSON.parse(stateRaw);
+              const fileContents = new Map(fileEntries);
+              const pkg = JSON.parse(pkgRaw);
+
+              // 2. Async badge calculators registry
+              const formatBytes = (bytes) =>
+                bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(2)} kB`;
+              const encodeBadgeValue = (val) =>
+                encodeURIComponent(String(val)).replace(/-/g, "--");
+
+              const calculators = {
+                "encode-size": async () => {
+                  const entry = pkg.module || pkg.main || "./dist/index.js";
+                  const { stdout } = await execFileAsync(
+                    "npx",
+                    ["--yes", "esbuild", entry, "--bundle", "--minify", "--format=esm", "--platform=neutral", "--packages=external"],
+                    { encoding: "buffer", maxBuffer: 50 * 1024 * 1024 }
+                  );
+                  const gzipped = await gzipAsync(stdout);
+                  const formatted = formatBytes(gzipped.length);
+                  console.log(`Resolved {wk-badge-encode-size} for ${pkg.name}: ${formatted}`);
+                  return encodeBadgeValue(formatted);
+                },
+                "encode-unpacked": async () => {
+                  const { stdout } = await execFileAsync("npm", ["pack", "--dry-run", "--json"], {
+                    encoding: "utf8",
+                  });
+                  const packInfo = JSON.parse(stdout);
+                  const unpackedBytes = packInfo[0]?.unpackedSize ?? 0;
+                  const formatted = formatBytes(unpackedBytes);
+                  console.log(`Resolved {wk-badge-encode-unpacked} for ${pkg.name}: ${formatted}`);
+                  return encodeBadgeValue(formatted);
+                },
+              };
+
+              // 3. Validate all discovered placeholders before executing calculators
+              const validPlaceholders = Object.keys(calculators).map((k) => `{wk-badge-${k}}`);
+              for (const key of discoveredKeys) {
+                if (!calculators[key]) {
+                  throw new Error(
+                    `Unknown badge placeholder "{wk-badge-${key}}". Valid placeholders: ${validPlaceholders.join(", ")}`
+                  );
+                }
+              }
+
+              // 4. Memoized async cache: computes each unique key concurrently and caches its promise
+              const resolutionCache = new Map();
+              const resolveKey = (key) => {
+                if (!resolutionCache.has(key)) {
+                  resolutionCache.set(key, calculators[key]());
+                }
+                return resolutionCache.get(key);
+              };
+
+              await Promise.all(discoveredKeys.map((key) => resolveKey(key)));
+
+              // 5. Rewrite matching <img> tags in cached file contents and write modified files concurrently
+              const imgTagRegex = /<img\b[^>]*>/gi;
+              const dataSrcAttrRegex = /\bdata-src=(["\x27])([^"\x27]*)\1/i;
+              const placeholderRegex = /\{wk-badge-([a-z0-9-]+)\}/gi;
+
+              await Promise.all(
+                [...fileContents.entries()].map(async ([file, content]) => {
+                  let updated = content;
+                  for (const imgMatch of content.matchAll(imgTagRegex)) {
+                    const imgTag = imgMatch[0];
+                    const dataSrcMatch = imgTag.match(dataSrcAttrRegex);
+                    if (!dataSrcMatch) continue;
+
+                    const dataSrcVal = dataSrcMatch[2];
+                    if (!/\{wk-badge-[a-z0-9-]+\}/i.test(dataSrcVal)) continue;
+
+                    let resolvedSrc = dataSrcVal;
+                    for (const tokenMatch of dataSrcVal.matchAll(placeholderRegex)) {
+                      const key = tokenMatch[1].toLowerCase();
+                      const cachedVal = await resolveKey(key);
+                      resolvedSrc = resolvedSrc.replace(tokenMatch[0], cachedVal);
+                    }
+
+                    const withoutSrc = imgTag.replace(/\s+(?<!-)src=(["\x27])[^"\x27]*\1/gi, "");
+                    const newImgTag = withoutSrc.replace(/^<img\b/i, `<img src="${resolvedSrc}"`);
+                    updated = updated.replace(imgTag, newImgTag);
+                  }
+
+                  if (updated !== content) {
+                    await fs.writeFile(file, updated, "utf8");
+                    console.log(`Updated badge(s) in ${file}`);
+                  }
+                })
+              );
+            })();
+          '
+
+      - name: Commit updated badges
+        if: ${{ steps.discover.outputs.has_badges == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@github.com"
+          git add -A
+          git diff --quiet && git diff --staged --quiet || (git commit -m "docs: update README badge(s) [skip ci]" && git push)
