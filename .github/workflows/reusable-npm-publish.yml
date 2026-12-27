@@ -42,7 +42,10 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           cache: 'npm'
-
+          
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        run: npm install -g npm@latest
+      
       - run: npm ci
       - run: ${{ inputs.build-command }}
 
