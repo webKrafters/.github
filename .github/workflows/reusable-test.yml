@@ -60,7 +60,6 @@ jobs:
             ${{ inputs.test-command }}
           fi
 
-
       - name: Enforce 100% coverage threshold
         if: ${{ inputs.require-100-coverage }}
         run: |
