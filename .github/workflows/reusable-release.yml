@@ -1,0 +1,111 @@
+name: Reusable Release & Publish CI
+
+on:
+  workflow_call:
+    inputs:
+      files:
+        description: 'Optional comma- or newline-separated list of target files for badge resolution'
+        type: string
+        default: ''
+      branch:
+        description: 'Target branch to test, update README badges on, and publish from'
+        type: string
+        default: 'master'
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '20.x'
+      publish-node-version:
+        description: 'Node.js version used for OIDC npm publish (must include npm >= 11.5.1)'
+        type: string
+        default: '24'
+      test-command:
+        description: 'Test command to execute'
+        type: string
+        default: 'npm run test:core -- --coverage'
+      coveralls:
+        description: 'Upload coverage to Coveralls during release'
+        type: boolean
+        default: false
+      build-command:
+        description: 'Build script to run'
+        type: string
+        default: 'npm run build'
+      npm-tag:
+        description: 'Optional explicit npm dist-tag override'
+        type: string
+        default: ''
+      is-prerelease:
+        description: 'Whether the GitHub Release is marked as a pre-release'
+        type: boolean
+        default: false
+    secrets:
+      BADGE_APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      is-tagged-release: ${{ steps.detect.outputs.is_tagged }}
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Detect release type from package.json
+        id: detect
+        env:
+          EXPLICIT_TAG: ${{ inputs.npm-tag }}
+          IS_PRERELEASE: ${{ inputs.is-prerelease }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const explicit = (process.env.EXPLICIT_TAG || "").trim();
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const hasSemverPrerelease = /^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z-]+/.test(pkg.version);
+            const isTagged = Boolean(
+              (explicit && explicit !== "latest") ||
+              hasSemverPrerelease ||
+              process.env.IS_PRERELEASE === "true"
+            );
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `is_tagged=${isTagged}\n`);
+            console.log(`Version ${pkg.version} -> is_tagged=${isTagged} (100% coverage required: ${!isTagged})`);
+          '
+
+  test:
+    needs: prepare
+    uses: webkrafters/.github/.github/workflows/reusable-test.yml@master
+    with:
+      branch: ${{ inputs.branch }}
+      node-version: ${{ inputs.node-version }}
+      test-command: ${{ inputs.test-command }}
+      coveralls: ${{ inputs.coveralls }}
+      require-100-coverage: ${{ needs.prepare.outputs.is-tagged-release == 'false' }}
+      bootstrap-workflows: false
+
+  update-badge:
+    needs: test
+    uses: webkrafters/.github/.github/workflows/reusable-badge.yml@master
+    with:
+      files: ${{ inputs.files }}
+      branch: ${{ inputs.branch }}
+      node-version: ${{ inputs.node-version }}
+      build-command: ${{ inputs.build-command }}
+    secrets:
+      BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+
+  publish:
+    needs: update-badge
+    uses: webkrafters/.github/.github/workflows/reusable-npm-publish.yml@master
+    with:
+      branch: ${{ inputs.branch }}
+      node-version: ${{ inputs.publish-node-version }}
+      build-command: ${{ inputs.build-command }}
+      npm-tag: ${{ inputs.npm-tag }}
+      is-prerelease: ${{ inputs.is-prerelease }}
