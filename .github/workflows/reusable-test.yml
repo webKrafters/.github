@@ -51,9 +51,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
+        
       - name: Run tests
-        run: ${{ inputs.test-command }}
+        run: |
+          if [ "${{ inputs.require-100-coverage }}" = "true" ]; then
+            ${{ inputs.test-command }} --coverageReporters=text --coverageReporters=lcov --coverageReporters=json-summary
+          else
+            ${{ inputs.test-command }}
+          fi
+
 
       - name: Enforce 100% coverage threshold
         if: ${{ inputs.require-100-coverage }}
