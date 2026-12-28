@@ -1,3 +1,110 @@
+name: Reusable Test CI
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: 'Target branch to checkout (leave blank for event default)'
+        type: string
+        default: ''
+      node-version:
+        description: 'Node.js version'
+        type: string
+        default: '20.x'
+      test-command:
+        description: 'Test command to execute'
+        type: string
+        default: 'npm run test:core -- --coverage'
+      coveralls:
+        description: 'Upload coverage to Coveralls'
+        type: boolean
+        default: false
+      require-100-coverage:
+        description: 'Enforce 100% statements, branches, functions, and lines coverage'
+        type: boolean
+        default: false
+      bootstrap-workflows:
+        description: 'Auto-create missing org caller workflows on push to master'
+        type: boolean
+        default: true
+    secrets:
+      BADGE_APP_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: ${{ inputs.test-command }}
+
+      - name: Enforce 100% coverage threshold
+        if: ${{ inputs.require-100-coverage }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const summaryPath = "coverage/coverage-summary.json";
+            if (!fs.existsSync(summaryPath)) {
+              throw new Error("Coverage summary not found at coverage/coverage-summary.json. Ensure Jest runs with --coverage and json-summary reporter.");
+            }
+            const summary = JSON.parse(fs.readFileSync(summaryPath, "utf8")).total;
+            const metrics = ["lines", "statements", "functions", "branches"];
+            const failures = metrics
+              .filter((m) => (summary[m]?.pct ?? 0) < 100)
+              .map((m) => `${m}: ${summary[m]?.pct ?? 0}%`);
+
+            if (failures.length > 0) {
+              throw new Error(`100% coverage required for full release. Below threshold -> ${failures.join(", ")}`);
+            }
+            console.log("100% coverage verified across lines, statements, functions, and branches.");
+          '
+
+      - name: Upload coverage to Coveralls
+        if: ${{ inputs.coveralls }}
+        uses: coverallsapp/github-action@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  bootstrap:
+    needs: test
+    if: ${{ inputs.bootstrap-workflows && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BADGE_APP_ID }}
+          private-key: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Bootstrap missing org caller workflows
+        run: |
+          mkdir -p .github/workflows
+          CHANGED=0
+
           if [ ! -f .github/workflows/npm-publish.yml ]; then
             cat << 'EOF' > .github/workflows/npm-publish.yml
           name: NPM Publish CI
@@ -63,4 +170,38 @@
                     fi
           EOF
             CHANGED=1
+          fi
+
+          if [ ! -f .github/workflows/badge.yml ]; then
+            cat << 'EOF' > .github/workflows/badge.yml
+          name: README Badge CI
+
+          on:
+            workflow_dispatch:
+              inputs:
+                files:
+                  description: 'Optional comma- or newline-separated list of target files (defaults to readme.(md|txt))'
+                  type: string
+                  default: ''
+
+          permissions:
+            contents: write
+
+          jobs:
+            badge:
+              uses: webkrafters/.github/.github/workflows/reusable-badge.yml@master
+              with:
+                files: ${{ inputs.files }}
+              secrets:
+                BADGE_APP_PRIVATE_KEY: ${{ secrets.BADGE_APP_PRIVATE_KEY }}
+          EOF
+            CHANGED=1
+          fi
+
+          if [ "$CHANGED" -eq 1 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@github.com"
+            git add .github/workflows
+            git commit -m "ci: bootstrap org workflows [skip ci]"
+            git push
           fi
