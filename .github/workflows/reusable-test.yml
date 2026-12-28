@@ -1,6 +1,5 @@
           if [ ! -f .github/workflows/npm-publish.yml ]; then
             cat << 'EOF' > .github/workflows/npm-publish.yml
-
           name: NPM Publish CI
 
           on:
