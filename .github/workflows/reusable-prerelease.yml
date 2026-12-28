@@ -43,7 +43,6 @@ permissions:
   contents: write
 
 jobs:
-  # Job 1: Determine whether this is a tagged prerelease or a full (latest) release
   prepare:
     runs-on: ubuntu-latest
     outputs:
@@ -74,7 +73,6 @@ jobs:
             console.log(`Version ${pkg.version} -> is_tagged=${isTagged} (100% coverage required: ${!isTagged})`);
           '
 
-  # Job 2: Run tests (enforcing 100% coverage for full releases, skipping bootstrap)
   test:
     needs: prepare
     uses: webkrafters/.github/.github/workflows/reusable-test.yml@master
@@ -86,7 +84,6 @@ jobs:
       require-100-coverage: ${{ needs.prepare.outputs.is-tagged-release == 'false' }}
       bootstrap-workflows: false
 
-  # Job 3: Discover {wk-badge-<key>} placeholders and update README badges on master
   update-badge:
     needs: test
     uses: webkrafters/.github/.github/workflows/reusable-badge.yml@master
