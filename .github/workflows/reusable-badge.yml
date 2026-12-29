@@ -136,7 +136,7 @@ jobs:
       - name: Install dependencies and build
         if: ${{ steps.discover.outputs.has_badges == 'true' }}
         run: |
-          npm ci
+          npm ci || npm ci --legacy-peer-deps
           ${{ inputs.build-command }}
 
       - name: Compute badge datapoints concurrently and resolve cached files
