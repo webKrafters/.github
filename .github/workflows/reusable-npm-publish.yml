@@ -46,7 +46,7 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: 'npm'
 
-      - run: npm ci
+      - run: npm ci || npm ci --legacy-peer-deps
       - run: ${{ inputs.build-command }}
 
       - name: Publish to npm via OIDC Trusted Publishing
