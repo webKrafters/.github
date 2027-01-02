@@ -26,7 +26,8 @@ jobs:
               const appId = Number(process.env.APP_ID);
               const org = process.env.ORG || "webKrafters";
               const token = process.env.GH_TOKEN;
-              const apiBase = ["https:", "", "github.com"].join("/");
+              const apiHost = ["api", "github", "com"].join(".");
+              const apiBase = `https://${apiHost}`;
 
               if (!appId) throw new Error("Missing or invalid APP_ID variable.");
               if (!token) throw new Error("Missing GH_TOKEN.");
