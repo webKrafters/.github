@@ -175,18 +175,20 @@ jobs:
                   const entry = pkg.module || pkg.main || "./dist/index.js";
                   const { stdout } = await execFileAsync(
                     "npx",
-                    ["--yes", "esbuild", entry, "--bundle", "--minify", "--format=esm", "--platform=neutral", "--packages=external"],
+                    ["--yes", "esbuild", entry, "--bundle", "--minify", "--tree-shaking=true", "--legal-comments=none", "--drop:debugger", "--format=esm", "--platform=neutral", "--packages=external"],
                     { encoding: "buffer", maxBuffer: 50 * 1024 * 1024 }
                   );
-                  const gzipped = await gzipAsync(stdout);
+                  const gzipped = await gzipAsync(stdout, { level: zlib.constants.Z_BEST_COMPRESSION });
                   const formatted = formatBytes(gzipped.length);
                   console.log(`Resolved {wk-badge-encode-size} for ${pkg.name}: ${formatted}`);
                   return encodeBadgeValue(formatted);
                 },
                 "encode-unpacked": async () => {
-                  const { stdout } = await execFileAsync("npm", ["pack", "--dry-run", "--json"], {
-                    encoding: "utf8",
-                  });
+                  const { stdout } = await execFileAsync(
+                    "npm",
+                    ["pack", "--dry-run", "--json"],
+                    { encoding: "utf8" }
+                  );
                   const packInfo = JSON.parse(stdout);
                   const unpackedBytes = packInfo[0]?.unpackedSize ?? 0;
                   const formatted = formatBytes(unpackedBytes);
